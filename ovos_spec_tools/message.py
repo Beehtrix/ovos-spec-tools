@@ -96,7 +96,10 @@ def _check_nesting(value: Any, error: type, what: str, section: str) -> None:
 
     The walk is iterative, so the check itself cannot raise ``RecursionError``.
     The height of each container is memoized by identity, so a shared container
-    is traversed once and a cycle counts as too deep.
+    is traversed once and a cycle counts as too deep. A path that cannot stay
+    within the limit raises as soon as it exceeds it, before the rest of the
+    value is walked, so a deeply nested parsed value is rejected in bounded
+    work.
     """
     limit = _MAX_NESTING_DEPTH
     if not isinstance(value, (dict, list, tuple)):
@@ -112,10 +115,14 @@ def _check_nesting(value: Any, error: type, what: str, section: str) -> None:
             child = next(frame[1])
         except StopIteration:
             height = frame[2]
+            depth = len(stack)
             node_id = id(frame[0])
             heights[node_id] = height
             active.discard(node_id)
             stack.pop()
+            # The root is at depth 1; this frame sat depth - 1 levels below it.
+            if height + depth - 1 > limit:
+                raise error(f"{what} is nested too deeply ({section})")
             if stack and height + 1 > stack[-1][2]:
                 stack[-1][2] = height + 1
             continue
@@ -124,9 +131,16 @@ def _check_nesting(value: Any, error: type, what: str, section: str) -> None:
         child_id = id(child)
         cached = heights.get(child_id)
         if cached is not None:
+            # The child sits one level below this frame: the root height via
+            # this path is at least cached + depth.
+            depth = len(stack)
             frame[2] = max(frame[2], cached + 1)
+            if cached + depth > limit:
+                raise error(f"{what} is nested too deeply ({section})")
             continue
         if child_id in active:
+            raise error(f"{what} is nested too deeply ({section})")
+        if len(stack) + 1 > limit:
             raise error(f"{what} is nested too deeply ({section})")
         active.add(child_id)
         child_children = child.values() if isinstance(child, dict) else child

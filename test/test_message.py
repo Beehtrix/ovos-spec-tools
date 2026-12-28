@@ -826,6 +826,33 @@ class TestNestingDepthLimit:
         with pytest.raises(MalformedMessage, match="nested too deeply"):
             Message.deserialize({"type": "a.b", "data": {"x": deep, "y": deep}})
 
+    def test_deep_parsed_dict_stops_at_the_limit(self):
+        """A parsed dict over the limit is rejected before the walk reaches its bottom."""
+        class CountingList(list):
+            visits = 0
+
+            def __iter__(self):
+                CountingList.visits += 1
+                return super().__iter__()
+
+        deep = 1
+        for _ in range(100000):
+            deep = CountingList((deep,))
+        with pytest.raises(MalformedMessage, match="nested too deeply"):
+            Message.deserialize({"type": "a.b", "data": {"x": deep}})
+        assert CountingList.visits <= 200
+
+    def test_shared_container_with_cached_height_over_deep_path_is_malformed(self):
+        """A cached height reached through a deeper path still fails the limit."""
+        shared = 1
+        for _ in range(60):
+            shared = [shared]
+        deep = shared
+        for _ in range(50):
+            deep = [deep]
+        with pytest.raises(MalformedMessage, match="nested too deeply"):
+            Message.deserialize({"type": "a.b", "data": {"x": deep}})
+
     def test_parsed_dict_cycle_is_malformed(self):
         loop = []
         loop.append(loop)

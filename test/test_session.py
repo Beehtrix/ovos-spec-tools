@@ -1066,6 +1066,21 @@ class TestUnparsablePayload(unittest.TestCase):
         self.assertEqual(parse_session_payload(payload)["session_id"], "s")
         self.assertLessEqual(CountingList.visits, 20)
 
+    def test_deep_parsed_dict_stops_at_the_limit(self):
+        class CountingList(list):
+            visits = 0
+
+            def __iter__(self):
+                CountingList.visits += 1
+                return super().__iter__()
+
+        deep = 1
+        for _ in range(100000):
+            deep = CountingList((deep,))
+        with self.assertRaisesRegex(MalformedSession, "nested too deeply"):
+            parse_session_payload({"session_id": "s", "x": deep})
+        self.assertLessEqual(CountingList.visits, 200)
+
     def test_parsed_dict_cycle_is_malformed(self):
         loop = []
         loop.append(loop)
