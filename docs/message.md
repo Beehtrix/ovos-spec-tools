@@ -108,7 +108,7 @@ assert Message.deserialize(wire) == message
 - a missing `type`, or a `type` that breaks the syntax
 - a `data` or `context` that is not an object. An absent or `null` value is accepted, and it becomes an empty dictionary.
 
-It ignores unknown keys at the top level. It does not check the numbers of a dictionary that you give; it checks the same depth limit on it. `MalformedMessage` is a `ValueError` and also an `AssertionError`.
+It ignores unknown keys at the top level. It does not check the numbers of a dictionary that you give; it checks the same depth limit on it. The depth check of text reads the whole frame, so a deep value that a repeated object member overwrites is still rejected; brackets inside strings do not count. A parsed dictionary with a reference cycle is rejected as nested too deeply. `MalformedMessage` is a `ValueError` and also an `AssertionError`.
 
 ## Topic syntax
 

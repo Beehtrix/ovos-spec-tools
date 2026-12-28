@@ -1050,3 +1050,36 @@ class TestUnparsablePayload(unittest.TestCase):
             deep = [deep]
         with self.assertRaisesRegex(MalformedSession, "nested too deeply"):
             parse_session_payload({"session_id": "s", "x": deep})
+
+    def test_shared_parsed_container_is_walked_once(self):
+        class CountingList(list):
+            visits = 0
+
+            def __iter__(self):
+                CountingList.visits += 1
+                return super().__iter__()
+
+        node = CountingList()
+        for _ in range(16):
+            node = CountingList((node, node))
+        payload = {"session_id": "s", "x": node}
+        self.assertEqual(parse_session_payload(payload)["session_id"], "s")
+        self.assertLessEqual(CountingList.visits, 20)
+
+    def test_parsed_dict_cycle_is_malformed(self):
+        loop = []
+        loop.append(loop)
+        with self.assertRaisesRegex(MalformedSession, "nested too deeply"):
+            parse_session_payload({"session_id": "s", "x": loop})
+
+    def test_overwritten_duplicate_deep_member_is_malformed(self):
+        from ovos_spec_tools import message as message_module
+        limit = message_module._MAX_NESTING_DEPTH
+        deep = "[" * limit + "0" + "]" * limit
+        wire = '{"session_id":"s","x":' + deep + ',"x":0}'
+        for payload in (wire, wire.encode()):
+            with self.subTest(kind=type(payload).__name__):
+                with self.assertRaisesRegex(MalformedSession, "nested too deeply"):
+                    parse_session_payload(payload)
+                with self.assertRaisesRegex(MalformedSession, "nested too deeply"):
+                    Session.deserialize(payload)

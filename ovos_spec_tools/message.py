@@ -95,20 +95,73 @@ def _check_nesting(value: Any, error: type, what: str, section: str) -> None:
     """Raise ``error`` when ``value`` nests containers deeper than ``_MAX_NESTING_DEPTH``.
 
     The walk is iterative, so the check itself cannot raise ``RecursionError``.
+    The height of each container is memoized by identity, so a shared container
+    is traversed once and a cycle counts as too deep.
     """
     limit = _MAX_NESTING_DEPTH
-    stack = [(value, 1)]
+    if not isinstance(value, (dict, list, tuple)):
+        return
+    heights: dict[int, int] = {}
+    active = set()
+    root_children = value.values() if isinstance(value, dict) else value
+    stack = [[value, iter(root_children), 1]]
+    active.add(id(value))
     while stack:
-        node, depth = stack.pop()
-        if not isinstance(node, (dict, list, tuple)):
+        frame = stack[-1]
+        try:
+            child = next(frame[1])
+        except StopIteration:
+            height = frame[2]
+            node_id = id(frame[0])
+            heights[node_id] = height
+            active.discard(node_id)
+            stack.pop()
+            if stack and height + 1 > stack[-1][2]:
+                stack[-1][2] = height + 1
             continue
-        if depth > limit:
+        if not isinstance(child, (dict, list, tuple)):
+            continue
+        child_id = id(child)
+        cached = heights.get(child_id)
+        if cached is not None:
+            frame[2] = max(frame[2], cached + 1)
+            continue
+        if child_id in active:
             raise error(f"{what} is nested too deeply ({section})")
-        children = node.values() if isinstance(node, dict) else node
-        next_depth = depth + 1
-        for child in children:
-            if isinstance(child, (dict, list, tuple)):
-                stack.append((child, next_depth))
+        active.add(child_id)
+        child_children = child.values() if isinstance(child, dict) else child
+        stack.append([child, iter(child_children), 1])
+    if heights[id(value)] > limit:
+        raise error(f"{what} is nested too deeply ({section})")
+
+
+def _text_exceeds_nesting(text: str, limit: int) -> bool:
+    """True when the container depth of valid JSON ``text`` is over ``limit``.
+
+    Brackets inside strings do not count. The walk reads the whole text, so a
+    deep value that a repeated object member later overwrites still counts.
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 def _loads_finite(payload: Union[str, bytes, bytearray], error: type,
@@ -123,8 +176,10 @@ def _loads_finite(payload: Union[str, bytes, bytearray], error: type,
     except RecursionError as exc:
         raise error(f"{what} is nested too deeply ({section})") from exc
     # A cheap upper bound: the number of container opens in the text bounds
-    # the parsed depth. Only a frame that may exceed the limit gets the walk.
+    # the parsed depth. Only a frame that may exceed the limit gets the walks.
     if payload.count("[") + payload.count("{") > _MAX_NESTING_DEPTH:
+        if _text_exceeds_nesting(payload, _MAX_NESTING_DEPTH):
+            raise error(f"{what} is nested too deeply ({section})")
         _check_nesting(obj, error, what, section)
     return obj
 

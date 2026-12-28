@@ -802,6 +802,45 @@ class TestNestingDepthLimit:
         wire = '{"type":"a.b","data":{"x":"' + "[" * 1000 + '"}}'
         assert Message.deserialize(wire).data["x"] == "[" * 1000
 
+    def test_shared_container_is_walked_once(self):
+        """A parsed dict that shares one container on many paths is checked once per container."""
+        class CountingList(list):
+            visits = 0
+
+            def __iter__(self):
+                CountingList.visits += 1
+                return super().__iter__()
+
+        node = CountingList()
+        for _ in range(16):
+            node = CountingList((node, node))
+        payload = {"type": "a.b", "data": {"x": node}, "context": {}}
+        assert Message.deserialize(payload).msg_type == "a.b"
+        assert CountingList.visits <= 20
+
+    def test_shared_container_deep_path_is_malformed(self):
+        limit = message_module._MAX_NESTING_DEPTH
+        deep = 1
+        for _ in range(limit - 1):
+            deep = [deep]
+        with pytest.raises(MalformedMessage, match="nested too deeply"):
+            Message.deserialize({"type": "a.b", "data": {"x": deep, "y": deep}})
+
+    def test_parsed_dict_cycle_is_malformed(self):
+        loop = []
+        loop.append(loop)
+        with pytest.raises(MalformedMessage, match="nested too deeply"):
+            Message.deserialize({"type": "a.b", "data": {"x": loop}})
+
+    def test_overwritten_duplicate_deep_member_is_malformed(self):
+        """Text depth counts every member, including one that a later duplicate key overwrites."""
+        limit = message_module._MAX_NESTING_DEPTH
+        deep = "[" * limit + "0" + "]" * limit
+        wire = '{"type":"a.b","data":{"x":' + deep + ',"x":0}}'
+        for payload in (wire, wire.encode()):
+            with pytest.raises(MalformedMessage, match=r"nested too deeply \(§6\)"):
+                Message.deserialize(payload)
+
 
 class TestWhitespaceAndBom:
     def test_surrounding_whitespace_is_accepted(self):
