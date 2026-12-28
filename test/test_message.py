@@ -850,8 +850,10 @@ class TestNestingDepthLimit:
         deep = shared
         for _ in range(50):
             deep = [deep]
+        # Put the shared container before the deep path so its height is
+        # memoized first and the cached-height branch is the one that fires.
         with pytest.raises(MalformedMessage, match="nested too deeply"):
-            Message.deserialize({"type": "a.b", "data": {"x": deep}})
+            Message.deserialize({"type": "a.b", "data": {"first": shared, "second": deep}})
 
     def test_parsed_dict_cycle_is_malformed(self):
         loop = []
